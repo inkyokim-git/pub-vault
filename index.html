@@ -34,7 +34,7 @@
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
         <h2 class="text-lg font-semibold mb-2">금고 잠금 해제</h2>
         <p class="text-xs text-slate-400 mb-6 leading-relaxed">
-          데이터와 첨부 이미지는 브라우저에서 AES-256으로 암호화되어 이 기기(로컬 스토리지)에 안전하게 저장되며, 필요 시 Google Drive에 백업할 수 있습니다.
+          내용과 첨부 이미지는 브라우저에서 AES-256으로 암호화되어 이 기기(로컬 스토리지)에 안전하게 저장되며, 필요 시 Google Drive에 백업할 수 있습니다.
         </p>
 
         <form onsubmit="event.preventDefault(); unlockFromLocal();" class="space-y-4">
@@ -100,7 +100,7 @@
         </div>
       </div>
 
-      <!-- 새 항목 추가 폼 -->
+      <!-- 새 항목 추가 폼 (단일 통합 입력칸 + 이미지) -->
       <form onsubmit="event.preventDefault(); addItem();" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-semibold text-slate-200">➕ 새 보안 항목 추가</h3>
@@ -112,14 +112,12 @@
           </select>
         </div>
         <input id="newTitle" type="text" required placeholder="제목 (예: 네이버, 신한카드, 여권)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" />
-        <input id="newUsername" type="text" placeholder="아이디 / 카드번호 / 식별자" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" />
-        <input id="newSecret" type="password" placeholder="비밀번호 / 보안코드" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" />
-        <textarea id="newNote" rows="2" placeholder="메모 (선택 사항)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500"></textarea>
+        <textarea id="newContent" rows="4" placeholder="아이디, 비밀번호, 카드번호, 보안 메모 등 모든 내용을 자유롭게 입력하세요" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 leading-relaxed"></textarea>
 
         <!-- 이미지 첨부 -->
         <div class="space-y-2">
           <label class="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl border border-slate-700 cursor-pointer">
-            <span>🖼️ 이미지 첨부 (자동 압축)</span>
+            <span>🖼️ 이미지 함께 첨부 (자동 압축)</span>
             <input id="newImageInput" type="file" accept="image/*" multiple class="hidden" onchange="handleNewImageSelect(event)" />
           </label>
           <div id="newImagePreviewContainer" class="flex flex-wrap gap-2"></div>
@@ -132,7 +130,7 @@
 
       <!-- 검색 및 필터 -->
       <div class="flex gap-2">
-        <input id="searchInput" type="text" oninput="renderItems()" placeholder="🔍 제목, 아이디, 메모 검색..." class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" />
+        <input id="searchInput" type="text" oninput="renderItems()" placeholder="🔍 제목, 내용 검색..." class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" />
         <select id="filterCategory" onchange="renderItems()" class="bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-2.5 text-xs text-slate-200 focus:outline-none">
           <option value="ALL">전체</option>
           <option value="계정/비밀번호">계정/비밀번호</option>
@@ -171,10 +169,20 @@
     let pendingNewImages = [];
     let editImagesMap = {};
     let editingItemId = null;
-    let revealedImagesMap = {}; // 항목별 이미지 표시 여부 상태 (기본: 숨김)
+    let revealedItemsMap = {}; // 항목별 텍스트+이미지 통합 표시 상태 (기본: 숨김)
     let currentModalImageDataUrl = null;
     let clipboardClearTimer = null;
     let restoreMode = "vault";
+
+    // 기존 분리형(username, secret, note) 데이터도 단일 content로 통합 호환
+    function getUnifiedContent(item) {
+      if (typeof item.content === "string") return item.content;
+      const parts = [];
+      if (item.username) parts.push(`ID/식별자: ${item.username}`);
+      if (item.secret) parts.push(`PW/보안코드: ${item.secret}`);
+      if (item.note) parts.push(item.note);
+      return parts.join("\n");
+    }
 
     // ==========================================
     // 2. 페이지 로드 및 OAuth 리다이렉트 복귀 처리
@@ -447,7 +455,7 @@
         }
 
         vaultData = (decrypted && Array.isArray(decrypted.items)) ? decrypted : { items: [] };
-        revealedImagesMap = {};
+        revealedItemsMap = {};
         const saved = await saveVaultToLocal();
         renderItems();
         if (saved) {
@@ -592,8 +600,8 @@
       renderItems();
     }
 
-    function toggleItemImages(id) {
-      revealedImagesMap[id] = !revealedImagesMap[id];
+    function toggleItemReveal(id) {
+      revealedItemsMap[id] = !revealedItemsMap[id];
       renderItems();
     }
 
@@ -603,19 +611,19 @@
     async function addItem() {
       const category = document.getElementById("newCategory").value;
       const title = document.getElementById("newTitle").value.trim();
-      const username = document.getElementById("newUsername").value.trim();
-      const secret = document.getElementById("newSecret").value;
-      const note = document.getElementById("newNote").value.trim();
+      const content = document.getElementById("newContent").value.trim();
 
       if (!title) return;
+      if (!content && pendingNewImages.length === 0) {
+        showStatus("내용을 입력하거나 이미지를 첨부해 주세요.", "error");
+        return;
+      }
 
       const newItem = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         category,
         title,
-        username,
-        secret,
-        note,
+        content,
         images: [...pendingNewImages],
         updatedAt: new Date().toISOString()
       };
@@ -628,9 +636,7 @@
       }
 
       document.getElementById("newTitle").value = "";
-      document.getElementById("newUsername").value = "";
-      document.getElementById("newSecret").value = "";
-      document.getElementById("newNote").value = "";
+      document.getElementById("newContent").value = "";
       pendingNewImages = [];
       renderNewImagePreviews();
       renderItems();
@@ -656,12 +662,10 @@
 
       const backupItem = { ...vaultData.items[idx] };
       const updated = {
-        ...vaultData.items[idx],
+        id: vaultData.items[idx].id,
         category: document.getElementById(`editCat_${id}`).value,
         title: document.getElementById(`editTitle_${id}`).value.trim(),
-        username: document.getElementById(`editUser_${id}`).value.trim(),
-        secret: document.getElementById(`editSecret_${id}`).value,
-        note: document.getElementById(`editNote_${id}`).value.trim(),
+        content: document.getElementById(`editContent_${id}`).value.trim(),
         images: [...(editImagesMap[id] || [])],
         updatedAt: new Date().toISOString()
       };
@@ -680,7 +684,7 @@
 
       editingItemId = null;
       delete editImagesMap[id];
-      revealedImagesMap[id] = false; // 수정 저장 후 다시 숨김 상태로 전환
+      revealedItemsMap[id] = false; // 수정 저장 후 다시 감춤 상태
       renderItems();
       showStatus("항목이 수정되어 이 기기에 저장되었습니다.", "success");
     }
@@ -694,15 +698,19 @@
         vaultData.items = backupItems;
         return;
       }
-      delete revealedImagesMap[id];
+      delete revealedItemsMap[id];
       renderItems();
       showStatus("항목이 삭제되었습니다.", "info");
     }
 
-    function copySecret(text) {
+    function copyItemContent(id) {
+      const item = vaultData.items.find(i => i.id === id);
+      if (!item) return;
+      const text = getUnifiedContent(item);
       if (!text) return;
+
       navigator.clipboard.writeText(text).then(() => {
-        showStatus("클립보드에 복사되었습니다. (30초 후 자동 삭제)", "success");
+        showStatus("내용이 클립보드에 복사되었습니다. (30초 후 자동 삭제)", "success");
         if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
         clipboardClearTimer = setTimeout(() => {
           navigator.clipboard.writeText("").catch(() => {});
@@ -727,11 +735,11 @@
       const catFilter = document.getElementById("filterCategory").value;
 
       const filtered = vaultData.items.filter(item => {
+        const unified = getUnifiedContent(item).toLowerCase();
         const matchCat = catFilter === "ALL" || item.category === catFilter;
         const matchQuery = !query ||
           (item.title && item.title.toLowerCase().includes(query)) ||
-          (item.username && item.username.toLowerCase().includes(query)) ||
-          (item.note && item.note.toLowerCase().includes(query));
+          unified.includes(query);
         return matchCat && matchQuery;
       });
 
@@ -744,6 +752,7 @@
       filtered.forEach(item => {
         const card = document.createElement("div");
         card.className = "bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5";
+        const unifiedText = getUnifiedContent(item);
 
         if (editingItemId === item.id) {
           const imgs = editImagesMap[item.id] || [];
@@ -763,9 +772,7 @@
                 <option value="기타" ${item.category === "기타" ? "selected" : ""}>기타</option>
               </select>
               <input id="editTitle_${item.id}" type="text" value="${escapeHtml(item.title)}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-              <input id="editUser_${item.id}" type="text" value="${escapeHtml(item.username)}" placeholder="아이디" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-              <input id="editSecret_${item.id}" type="text" value="${escapeHtml(item.secret)}" placeholder="비밀번호" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-              <textarea id="editNote_${item.id}" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">${escapeHtml(item.note)}</textarea>
+              <textarea id="editContent_${item.id}" rows="4" placeholder="내용을 입력하세요" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white leading-relaxed">${escapeHtml(unifiedText)}</textarea>
               <label class="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer">
                 <span>🖼️ 이미지 추가</span>
                 <input type="file" accept="image/*" multiple class="hidden" onchange="handleEditImageSelect(event, '${item.id}')" />
@@ -778,25 +785,31 @@
             </div>
           `;
         } else {
-          const hasImages = item.images && item.images.length > 0;
-          const isImagesRevealed = !!revealedImagesMap[item.id];
-          const imgsHtml = hasImages
+          const isRevealed = !!revealedItemsMap[item.id];
+          const imgCount = (item.images && item.images.length) ? item.images.length : 0;
+
+          const bodyHtml = isRevealed
             ? `
-              <div class="pt-1 space-y-2">
-                <div class="flex items-center justify-between bg-slate-950 rounded-xl px-3 py-2 text-xs">
-                  <span class="text-slate-400">🖼️ 첨부 이미지 (${item.images.length}장) • 감춰짐</span>
-                  <button type="button" onclick="toggleItemImages('${item.id}')" class="text-amber-400 hover:text-amber-300 shrink-0 ml-2 font-medium">
-                    ${isImagesRevealed ? "🙈 이미지 숨기기" : "👁️ 이미지 보기"}
-                  </button>
-                </div>
-                ${isImagesRevealed ? `
-                  <div class="flex flex-wrap gap-2">
+              <div class="bg-slate-950 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
+                ${unifiedText ? `
+                  <div class="flex items-start justify-between gap-2">
+                    <p class="text-xs text-slate-200 whitespace-pre-wrap break-all select-text leading-relaxed flex-1">${escapeHtml(unifiedText)}</p>
+                    <button type="button" onclick="copyItemContent('${item.id}')" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-emerald-400 px-2.5 py-1 rounded-lg shrink-0">복사</button>
+                  </div>
+                ` : ""}
+                ${imgCount > 0 ? `
+                  <div class="flex flex-wrap gap-2 ${unifiedText ? "pt-2 border-t border-slate-800/80" : ""}">
                     ${item.images.map(src => `<img src="${src}" onclick="openImageModal('${src}')" class="w-16 h-16 object-cover rounded-lg border border-slate-700 cursor-pointer hover:opacity-80" />`).join("")}
                   </div>
                 ` : ""}
               </div>
             `
-            : "";
+            : `
+              <div onclick="toggleItemReveal('${item.id}')" class="flex items-center justify-between bg-slate-950 hover:bg-slate-950/70 rounded-xl px-3 py-2.5 text-xs cursor-pointer">
+                <span class="text-slate-400 tracking-wider">•••••••• ${imgCount > 0 ? `<span class="text-slate-500 tracking-normal ml-1">(이미지 ${imgCount}장 포함)</span>` : ""}</span>
+                <span class="text-slate-500 text-[11px]">👁️ 눌러서 보기</span>
+              </div>
+            `;
 
           card.innerHTML = `
             <div class="flex items-start justify-between gap-2">
@@ -804,25 +817,15 @@
                 <span class="inline-block text-[10px] bg-slate-800 text-blue-300 px-2 py-0.5 rounded-md mb-1">${escapeHtml(item.category || "기타")}</span>
                 <h4 class="font-semibold text-white text-sm">${escapeHtml(item.title)}</h4>
               </div>
-              <div class="flex gap-1.5">
-                <button onclick="startEditItem('${item.id}')" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded-lg">수정</button>
-                <button onclick="deleteItem('${item.id}')" class="text-xs bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 px-2 py-1 rounded-lg">삭제</button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="toggleItemReveal('${item.id}')" title="${isRevealed ? "숨기기" : "내용 및 이미지 보기"}" class="text-sm bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg border border-slate-700/70">
+                  ${isRevealed ? "🙈" : "👁️"}
+                </button>
+                <button onclick="startEditItem('${item.id}')" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1.5 rounded-lg">수정</button>
+                <button onclick="deleteItem('${item.id}')" class="text-xs bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 px-2 py-1.5 rounded-lg">삭제</button>
               </div>
             </div>
-            ${item.username ? `
-              <div class="flex items-center justify-between bg-slate-950 rounded-xl px-3 py-2 text-xs">
-                <span class="text-slate-300 truncate select-text">${escapeHtml(item.username)}</span>
-                <button onclick="copySecret('${escapeHtml(item.username).replace(/'/g, "\\'")}')" class="text-blue-400 hover:text-blue-300 shrink-0 ml-2">복사</button>
-              </div>
-            ` : ""}
-            ${item.secret ? `
-              <div class="flex items-center justify-between bg-slate-950 rounded-xl px-3 py-2 text-xs">
-                <span class="text-slate-400">••••••••</span>
-                <button onclick="copySecret('${escapeHtml(item.secret).replace(/'/g, "\\'")}')" class="text-emerald-400 hover:text-emerald-300 shrink-0 ml-2">비밀번호 복사</button>
-              </div>
-            ` : ""}
-            ${item.note ? `<p class="text-xs text-slate-400 whitespace-pre-wrap select-text">${escapeHtml(item.note)}</p>` : ""}
-            ${imgsHtml}
+            ${bodyHtml}
           `;
         }
         list.appendChild(card);
@@ -991,7 +994,7 @@
 
         currentMasterPassword = pw;
         vaultData = (decrypted && Array.isArray(decrypted.items)) ? decrypted : { items: [] };
-        revealedImagesMap = {};
+        revealedItemsMap = {};
         await saveVaultToLocal();
         openVaultUI();
         showStatus("로컬 백업 파일에서 금고를 복원하고 이 기기에 저장했습니다.", "success");
@@ -1014,7 +1017,7 @@
       pendingNewImages = [];
       editImagesMap = {};
       editingItemId = null;
-      revealedImagesMap = {};
+      revealedItemsMap = {};
 
       document.getElementById("masterPasswordInput").value = "";
       document.getElementById("itemsList").innerHTML = "";
